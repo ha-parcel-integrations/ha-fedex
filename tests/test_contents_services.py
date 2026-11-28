@@ -22,6 +22,7 @@ from custom_components.fedex.const import (
     DOMAIN,
 )
 from custom_components.fedex.coordinator import FedExCoordinator
+from custom_components.fedex.services import async_setup_services
 
 from .payloads import ACTIVE_CODE, DELIVERED_CODE, active_sample, delivered_sample
 
@@ -323,6 +324,36 @@ async def test_untrack_parcel_drops_the_contents(hass):
 
     assert entry.runtime_data.coordinator.contents_store.get(ACTIVE_CODE) is None
     assert entry.options[CONF_PARCELS] == []
+
+
+async def test_untrack_on_an_unloaded_entry_forgets_the_contents(hass, hass_storage):
+    entry = await _setup(hass, [ACTIVE_CODE])
+    await _call(
+        hass,
+        "update_contents",
+        {CONF_TRACKING_CODE: ACTIVE_CODE, "contents": "Running shoes"},
+    )
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    # Unloading the only entry leaves the actions to be registered again.
+    async_setup_services(hass)
+    entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+    key = STORE_KEY % entry.entry_id
+    assert hass_storage[key]["data"]["by_code"] == {ACTIVE_CODE: "Running shoes"}
+
+    await _call(hass, "untrack_parcel", {CONF_TRACKING_CODE: ACTIVE_CODE})
+
+    assert entry.options[CONF_PARCELS] == []
+    assert hass_storage[key]["data"]["by_code"] == {}
+
+    entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+    with patch(
+        f"{CLIENT}.async_get_parcel", new=AsyncMock(return_value=active_sample())
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    await _call(hass, "track_parcel", {CONF_TRACKING_CODE: ACTIVE_CODE})
+
+    assert _contents(entry, ACTIVE_CODE) is None
 
 
 async def test_a_stored_value_survives_a_restart_of_the_entry(hass, hass_storage):

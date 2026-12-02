@@ -48,6 +48,7 @@ A custom Home Assistant integration that tracks packages through FedEx's officia
 - Your own production FedEx developer project credentials (API Key and Secret Key)
 - A FedEx tracking code; sandbox credentials cannot track real packages
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Marketplace (recommended)
@@ -63,6 +64,7 @@ Or click the button below to open it directly in the Marketplace:
 ### Manual
 
 Copy `custom_components/fedex` into your `config/custom_components/` folder and restart Home Assistant.
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 

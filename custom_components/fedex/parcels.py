@@ -78,6 +78,8 @@ _STATUS_MAP: dict[str, ParcelStatus] = {
     "AR": ParcelStatus.IN_TRANSIT,  # Arrived at a FedEx location/port.
     "AF": ParcelStatus.IN_TRANSIT,  # At a FedEx facility.
     "DP": ParcelStatus.IN_TRANSIT,  # Departed a FedEx location.
+    "LO": ParcelStatus.IN_TRANSIT,  # Left the FedEx origin facility.
+    "OW": ParcelStatus.IN_TRANSIT,  # On the way; the derived code behind LO.
     "CC": ParcelStatus.IN_TRANSIT,  # Cleared customs.
     "HP": ParcelStatus.AT_PICKUP_POINT,  # Ready for recipient pickup.
     "CD": ParcelStatus.PROBLEM,  # Clearance delay.
@@ -406,6 +408,33 @@ def is_pickup(
     )
 
 
+def _status_with_history_fallback(
+    code: str | None, events: list | None
+) -> ParcelStatus:
+    """Map ``code``, else the newest scan event that maps, else warn.
+
+    The warning only fires when neither resolves, so a new top-level code
+    never leaves a parcel ``unknown`` while its scans say where it is.
+    """
+    if not code or code in _STATUS_MAP:
+        return map_parcel_status(code)
+    scans: list[tuple[datetime, ParcelStatus]] = []
+    for event in events or []:
+        if not isinstance(event, dict):
+            continue
+        mapped = _STATUS_MAP.get(
+            event.get("eventType") or event.get("statusCode") or ""
+        )
+        moment = parse_iso(
+            to_iso_timestamp(event.get("date") or event.get("timestamp"))
+        )
+        if mapped is not None and moment is not None:
+            scans.append((moment, mapped))
+    if scans:
+        return max(scans, key=lambda scan: scan[0])[1]
+    return map_parcel_status(code)
+
+
 def normalize_parcel(raw: dict, *, include_history: bool = False) -> dict:
     """Return a carrier-agnostic parcel dict with the payload under ``raw``.
 
@@ -436,7 +465,7 @@ def normalize_parcel(raw: dict, *, include_history: bool = False) -> dict:
     status_code = (
         detail.get("code") or detail.get("derivedCode") or raw.get("statusCode")
     )
-    status = map_parcel_status(status_code)
+    status = _status_with_history_fallback(status_code, raw.get("scanEvents"))
     delivered = status is ParcelStatus.DELIVERED
 
     window = (

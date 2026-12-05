@@ -49,6 +49,8 @@ from .payloads import active_sample, delivered_sample, event, pickup_sample
         ("HP", ParcelStatus.AT_PICKUP_POINT),
         ("DL", ParcelStatus.DELIVERED),
         ("DE", ParcelStatus.PROBLEM),
+        ("LO", ParcelStatus.IN_TRANSIT),
+        ("OW", ParcelStatus.IN_TRANSIT),
     ],
 )
 def test_map_parcel_status_known(code, expected):
@@ -327,6 +329,48 @@ def test_specific_latest_status_code_overrides_derived_pickup_bucket():
     parcel = normalize_parcel(raw)
     assert parcel["status"] == ParcelStatus.IN_TRANSIT
     assert parcel["pickup"] is False
+
+
+def test_left_origin_parcel_is_in_transit():
+    """A real parcel that had just left the origin facility reported LO / OW."""
+    raw = {
+        "trackingNumberInfo": {"trackingNumber": "TEST123"},
+        "latestStatusDetail": {
+            "code": "LO",
+            "derivedCode": "OW",
+            "statusByLocale": "On the way",
+        },
+    }
+    parcel = normalize_parcel(raw)
+    assert parcel["status"] == ParcelStatus.IN_TRANSIT
+    assert parcel["raw_status"] == "On the way"
+
+
+def _with_scans(code: str) -> dict:
+    return {
+        "trackingNumberInfo": {"trackingNumber": "TEST123"},
+        "latestStatusDetail": {"code": code, "statusByLocale": "Something new"},
+        "scanEvents": [
+            {"date": "2026-12-03T00:00:00", "eventType": "PU"},
+            {"date": "2026-12-04T04:15:04-08:00", "eventType": "OD"},
+            {"date": "2026-12-04T05:00:00-08:00", "eventType": "ZZ_NEW"},
+            {"date": "2026-11-29T22:14:00-08:00", "eventType": "OC"},
+        ],
+    }
+
+
+def test_unmapped_status_falls_back_to_newest_mappable_scan(caplog):
+    parcel = normalize_parcel(_with_scans("ZZ_TOP"))
+    assert parcel["status"] == ParcelStatus.OUT_FOR_DELIVERY
+    assert "ZZ_TOP" not in caplog.text
+
+
+def test_unmapped_status_without_mappable_scans_warns(caplog):
+    raw = _with_scans("ZZ_LONE")
+    raw["scanEvents"] = [{"date": "2026-12-04T05:00:00-08:00", "eventType": "ZZ_X"}]
+    parcel = normalize_parcel(raw)
+    assert parcel["status"] == ParcelStatus.UNKNOWN
+    assert "ZZ_LONE" in caplog.text
 
 
 def test_normalize_official_fields_for_label_created_package():
